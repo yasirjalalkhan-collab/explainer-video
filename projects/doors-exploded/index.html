@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inside a Solid Wood Door · Doors &amp; Wood</title>
+  <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+  // Exploded view of a solid wood panel door for Doors & Wood (doorsnwood.com).
+  // 12 s, built for 9:16 Shorts; also frames in 16:9. Every value is a pure function of t.
+  import * as THREE from 'three';
+  import { RoomEnvironment } from '/node_modules/three/examples/jsm/environments/RoomEnvironment.js';
+  import { ExplainerStage } from '/core/runtime/stage.js';
+  import { createPhysicalWorld, PhysicalMaterials, drawMonumentType } from '/core/runtime/physical-world.js';
+  import { lerp, smootherstep, smoothstep } from '/core/runtime/motion.js';
+
+  const WEBSITE = 'doorsnwood.com';
+  const PHONE = '+92 321 2620327';
+
+  const stage = new ExplainerStage({
+    id: 'doors-exploded', title: 'Inside a Solid Wood Door', duration: 12, fps: 30, bg: '#F3EEE6',
+    events: [
+      { t: 2.55, sfx: 'click', gain: 0.8 }, { t: 3.9, sfx: 'click', gain: 0.6 },
+      { t: 4.3, sfx: 'whoosh' }, { t: 8.7, sfx: 'whoosh', gain: 0.7 }, { t: 10.5, sfx: 'chime' },
+    ],
+  });
+  stage.meta.bgm = 'bento_warm';
+
+  const world = createPhysicalWorld('gallery-daylight', { fov: 36, floor: false, shadowSpan: 12 });
+  const { scene, camera } = world;
+  const studio = new RoomEnvironment();
+  const pmrem = new THREE.PMREMGenerator(world.renderer);
+  scene.environment.dispose();
+  scene.environment = pmrem.fromScene(studio, 0.03).texture;
+  scene.environmentIntensity = 0.75;
+  studio.dispose(); pmrem.dispose();
+  scene.background = new THREE.Color('#EFE9E0');
+  world.sun.position.set(-6, 11, 9);
+  world.hemi.intensity = 0.5;
+
+  // ---------- deterministic wood textures ----------
+  function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+  function woodTexture(light, dark, seed, { rings = 26, w = 512, h = 1024, repeatY = 1 } = {}) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'), r = rng(seed);
+    g.fillStyle = light; g.fillRect(0, 0, w, h);
+    const phases = Array.from({ length: 6 }, () => r() * 6.283);
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const v = Math.sin(u * rings * 6.283 + 2.2 * Math.sin(u * 7 + phases[0]) + phases[1]);
+      const k = Math.pow(0.5 + 0.5 * v, 3.2);
+      g.globalAlpha = 0.18 + 0.55 * k;
+      g.fillStyle = dark; g.fillRect(x, 0, 1, h);
+    }
+    g.globalAlpha = 0.07;
+    for (let i = 0; i < 900; i++) {                      // fine pores along the grain
+      g.fillStyle = r() > 0.5 ? dark : '#000';
+      g.fillRect(r() * w, r() * h, 1, 6 + r() * 40);
+    }
+    g.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1, repeatY); t.anisotropy = 8;
+    return t;
+  }
+  const mat = (map, rough = 0.5, extra = {}) => new THREE.MeshStandardMaterial({ map, roughness: rough, ...extra });
+  const walnut = mat(woodTexture('#6B4127', '#2A160B', 11), 0.38);
+  const sheesham = mat(woodTexture('#8A5530', '#3A1E0E', 23, { rings: 18 }), 0.5);
+  const ply = mat(woodTexture('#D9BF95', '#B08C5F', 37, { rings: 9 }), 0.7);
+  const core = mat(woodTexture('#B8875A', '#7A5132', 41, { rings: 14 }), 0.65);
+  const lipWood = mat(woodTexture('#9A6438', '#4B2812', 53, { rings: 20 }), 0.55);
+  const brass = PhysicalMaterials.brushedMetal('#C9A24D', 0.9, 0.3);
+  const steel = PhysicalMaterials.brushedMetal('#9EA3A8', 0.85, 0.35);
+
+  function box(w, h, d, material, x = 0, y = 0, z = 0, parent = scene) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+  }
+
+  // ---------- floor and contact shadow ----------
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: '#E6DED2', roughness: 0.9 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+  // ---------- geometry (scene units ≈ 0.3 m) ----------
+  const W = 3.0, H = 7.0, LIP = 0.09;
+  const T_VEN = 0.016, T_PLY = 0.03, T_CORE = 0.13;
+  const FR = 0.32, FD = 0.5;                             // frame member width and depth
+
+  // Frame (chaukhat): two jambs + head, each its own group so it can part.
+  const jambL = new THREE.Group(), jambR = new THREE.Group(), head = new THREE.Group();
+  scene.add(jambL, jambR, head);
+  box(FR, H + FR, FD, sheesham, -W / 2 - FR / 2 - 0.02, (H + FR) / 2, 0, jambL);
+  box(FR, H + FR, FD, sheesham, W / 2 + FR / 2 + 0.02, (H + FR) / 2, 0, jambR);
+  box(W + 2 * FR + 0.04, FR, FD, sheesham, 0, H + FR / 2 + 0.02, 0, head);
+  // door stop beads on the frame
+  box(0.06, H, 0.06, sheesham, -W / 2 + 0.01, H / 2, -0.15, jambL);
+  box(0.06, H, 0.06, sheesham, W / 2 - 0.01, H / 2, -0.15, jambR);
+
+  // Door leaf hangs on a pivot at the hinge edge.
+  const pivot = new THREE.Group(); pivot.position.set(-W / 2, 0.02, 0); scene.add(pivot);
+  const leaf = new THREE.Group(); leaf.position.set(W / 2, 0, 0); pivot.add(leaf);
+
+  const layers = {};
+  function layer(name) { const g = new THREE.Group(); leaf.add(g); layers[name] = g; return g; }
+
+  // Core: vertical blockboard strips inside hardwood lipping.
+  const gCore = layer('core');
+  const strips = 9, innerW = W - 2 * LIP, innerH = H - 2 * LIP;
+  for (let i = 0; i < strips; i++) {
+    const sw = innerW / strips;
+    box(sw - 0.012, innerH, T_CORE, core, -innerW / 2 + sw * (i + 0.5), H / 2, 0, gCore);
+  }
+  const gLip = layer('lip');
+  box(LIP, H, T_CORE, lipWood, -W / 2 + LIP / 2, H / 2, 0, gLip);
+  box(LIP, H, T_CORE, lipWood, W / 2 - LIP / 2, H / 2, 0, gLip);
+  box(innerW, LIP, T_CORE, lipWood, 0, LIP / 2, 0, gLip);
+  box(innerW, LIP, T_CORE, lipWood, 0, H - LIP / 2, 0, gLip);
+
+  // Ply skins and veneer faces on both sides.
+  const zPly = T_CORE / 2 + T_PLY / 2, zVen = T_CORE / 2 + T_PLY + T_VEN / 2;
+  box(W, H, T_PLY, ply, 0, H / 2, 0, layer('plyF'));
+  box(W, H, T_PLY, ply, 0, H / 2, 0, layer('plyB'));
+  const venF = layer('venF'), venB = layer('venB');
+  box(W, H, T_VEN, walnut, 0, H / 2, 0, venF);
+  box(W, H, T_VEN, walnut, 0, H / 2, 0, venB);
+  // raised panel mouldings on the front face: top and bottom panels
+  function moulding(x, y, w, h, parent) {
+    const s = 0.07, d = 0.035, z = T_VEN / 2 + d / 2;
+    box(w, s, d, walnut, x, y + h / 2, z, parent); box(w, s, d, walnut, x, y - h / 2, z, parent);
+    box(s, h, d, walnut, x - w / 2, y, z, parent); box(s, h, d, walnut, x + w / 2, y, z, parent);
+    box(w - 0.3, h - 0.3, 0.02, walnut, x, y, T_VEN / 2 + 0.01, parent);
+  }
+  moulding(0, 5.05, 2.1, 2.6, venF);
+  moulding(0, 1.9, 2.1, 2.6, venF);
+
+  // Hardware.
+  const gLock = layer('lock');
+  box(0.11, 0.62, 0.09, steel, W / 2 - 0.22, 3.25, 0, gLock);
+  box(0.02, 0.8, 0.11, brass, W / 2 - 0.005, 3.25, 0, gLock);           // forend plate
+  const gHandleF = layer('handleF'), gHandleB = layer('handleB');
+  for (const [g, sgn] of [[gHandleF, 1], [gHandleB, -1]]) {
+    box(0.16, 0.55, 0.03, brass, W / 2 - 0.22, 3.25, 0, g);             // rose plate
+    const lever = box(0.55, 0.06, 0.06, brass, W / 2 - 0.42, 3.42, sgn * 0.09, g);
+    box(0.06, 0.06, 0.12, brass, W / 2 - 0.2, 3.42, sgn * 0.045, g);
+    lever.castShadow = true;
+  }
+  const hinges = new THREE.Group(); scene.add(hinges);
+  for (const y of [0.9, 3.6, 6.2]) box(0.05, 0.45, 0.14, brass, -W / 2 - 0.01, y, 0.02, hinges);
+
+  // Base z of each leaf layer when assembled.
+  const BASE = { core: 0, lip: 0, plyF: zPly, plyB: -zPly, venF: zVen, venB: -zVen, lock: 0, handleF: zVen + T_VEN / 2 + 0.015, handleB: -(zVen + T_VEN / 2 + 0.015) };
+  // Exploded offsets (z for layers, x for lock) and staggered start times.
+  const EXP = {
+    venF: { z: 2.6, s: 4.3 }, handleF: { z: 3.6, s: 4.25 }, plyF: { z: 1.5, s: 4.75 },
+    venB: { z: -2.6, s: 4.5 }, handleB: { z: -3.6, s: 4.45 }, plyB: { z: -1.5, s: 4.95 },
+    lock: { x: 1.4, s: 5.3 }, lip: { x: 0, s: 5.6 }, core: { z: 0, s: 0 },
+  };
+  scene.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+
+  // Labels: name, world anchor getter, side (-1 left, 1 right), show window start.
+  const LABELS = [
+    { text: 'Walnut veneer face', obj: () => venF, at: [0.9, 6.3, 0], side: 1, t0: 5.0 },
+    { text: 'Ply skin', obj: () => layers.plyF, at: [1.1, 0.9, 0], side: 1, t0: 5.5 },
+    { text: 'Solid wood core', obj: () => gCore, at: [-0.9, 4.6, 0], side: -1, t0: 6.0 },
+    { text: 'Hardwood lipping', obj: () => gLip, at: [-W / 2 + LIP / 2, 1.2, 0], side: -1, t0: 6.4 },
+    { text: 'Mortise lock', obj: () => gLock, at: [W / 2 - 0.2, 3.25, 0], side: 1, t0: 6.8 },
+    { text: 'Sheesham frame', obj: () => jambL, at: [-W / 2 - FR / 2, 6.6, FD / 2], side: -1, t0: 7.2 },
+    { text: 'Brass hinges', obj: () => hinges, at: [-W / 2, 3.6, 0.1], side: -1, t0: 7.5 },
+  ];
+  const tmp = new THREE.Vector3();
+  function toScreen(obj, at, st) {
+    obj.updateMatrixWorld(true);
+    tmp.set(...at).applyMatrix4(obj.matrixWorld).project(camera);
+    return [(tmp.x + 1) / 2 * st.W, (1 - tmp.y) / 2 * st.H];
+  }
+
+  stage.start((t, st) => {
+    const p = st.isPortrait;
+    // Act timing
+    const open = smootherstep(2.4, 3.2, t) * (1 - smootherstep(3.35, 4.1, t));
+    const back = smootherstep(8.6, 10.3, t);              // reassemble
+    pivot.rotation.y = -1.15 * open;
+
+    for (const [name, e] of Object.entries(EXP)) {
+      const g = layers[name];
+      const k = e.s ? smootherstep(e.s, e.s + 1.1, t) * (1 - back) : 0;
+      g.position.z = (BASE[name] || 0) + (e.z || 0) * k;
+      g.position.x = (e.x || 0) * k;
+    }
+    const fk = smootherstep(6.9, 8.0, t) * (1 - back);   // frame parts last
+    jambL.position.x = -0.9 * fk; jambR.position.x = 0.9 * fk; head.position.y = 0.8 * fk;
+    hinges.position.x = -0.45 * fk;
+
+    // Camera: front hook → 3/4 orbit for the explode → settle front for the end card.
+    const orbit = smootherstep(4.1, 7.2, t) * (1 - smootherstep(8.6, 10.6, t));
+    const theta = 0.22 + 0.78 * orbit + 0.05 * Math.sin(t * 0.6);
+    const baseD = p ? 15.5 : 23;
+    const d = baseD - 1.6 * smootherstep(0, 2.4, t) + 2.6 * orbit + 3.2 * smootherstep(10.2, 12, t);
+    const cy = 3.9 + 0.9 * orbit;
+    camera.fov = p ? 36 : 21; camera.updateProjectionMatrix();
+    camera.position.set(d * Math.sin(theta), cy + 1.2 + 0.6 * orbit, d * Math.cos(theta));
+    camera.lookAt(0.25 * orbit, cy - (p ? 0.1 : 0) + 0.9 * smootherstep(10.2, 12, t), 0);
+    world.renderToStage({ ctx: st.ctx, width: st.W, height: st.H });
+
+    const ctx = st.ctx;
+    // Hook title
+    const titleA = 1 - smoothstep(3.6, 4.2, t);
+    if (titleA > 0.01) drawMonumentType(st, {
+      text: 'What is inside', subtext: 'a solid wood door?', size: p ? 92 : 84, subSize: p ? 58 : 48,
+      maxWidth: st.safe.w - 20, color: '#1C140E', subColor: '#5B3A22',
+      x: st.W / 2, align: 'center', y: st.safe.top + (p ? 20 : 10), alpha: smoothstep(0.1, 0.7, t) * titleA,
+    });
+
+    // Part labels with leaders
+    const lblA = 1 - smoothstep(8.5, 9.0, t);
+    LABELS.forEach((L, i) => {
+      const a = smoothstep(L.t0, L.t0 + 0.4, t) * lblA;
+      if (a < 0.01) return;
+      const [sx, sy] = toScreen(L.obj(), L.at, st);
+      const colX = L.side < 0 ? st.safe.left + 8 : st.safe.right - 8;
+      const rowY = st.safe.top + (p ? 140 : 60) + i * (p ? 150 : 115);
+      ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = '#2B1A10'; ctx.lineWidth = p ? 3 : 2.5;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(colX + (L.side < 0 ? 260 : -260) * (p ? 1 : 1.2), rowY + 12); ctx.stroke();
+      ctx.fillStyle = '#C9A24D'; ctx.beginPath(); ctx.arc(sx, sy, p ? 9 : 7, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      st.drawText(L.text, colX, rowY, {
+        size: p ? 44 : 34, weight: 800, color: '#1C140E', align: L.side < 0 ? 'left' : 'right', alpha: a,
+      });
+    });
+
+    // End card
+    const endA = smoothstep(10.3, 10.9, t);
+    if (endA > 0.01) {
+      ctx.save(); ctx.globalAlpha = 0.82 * endA;
+      const g = ctx.createLinearGradient(0, st.H * 0.55, 0, st.H);
+      g.addColorStop(0, 'rgba(28,20,14,0)'); g.addColorStop(0.35, 'rgba(28,20,14,0.92)'); g.addColorStop(1, 'rgba(28,20,14,1)');
+      ctx.fillStyle = g; ctx.fillRect(0, st.H * 0.55, st.W, st.H * 0.45); ctx.restore();
+      const y0 = st.safe.bottom - (p ? 300 : 210);
+      st.drawText('Doors & Wood', st.W / 2, y0, { size: p ? 64 : 52, weight: 800, color: '#F3E6D2', align: 'center', alpha: endA });
+      st.drawText(WEBSITE, st.W / 2, y0 + (p ? 100 : 80), { size: p ? 76 : 62, weight: 800, color: '#FFFFFF', align: 'center', alpha: endA });
+      st.drawText(PHONE, st.W / 2, y0 + (p ? 190 : 150), { size: p ? 58 : 46, weight: 700, color: '#E2B85C', align: 'center', alpha: endA });
+    }
+  });
+</script>
+</body>
+</html>

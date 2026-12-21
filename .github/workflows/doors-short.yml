@@ -1,0 +1,71 @@
+name: Doors short (render)
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "project folder under projects/"
+        default: "doors-exploded"
+      aspect:
+        description: "9:16 or 16:9"
+        default: "9:16"
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-inter >/dev/null || sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet numpy scipy
+          npm ci --no-audit --no-fund
+          ls /usr/bin/google-chrome && google-chrome --version
+
+      - name: Readcheck (layout QA, report only)
+        continue-on-error: true
+        run: |
+          mkdir -p result
+          node core/render/readcheck.mjs projects/${{ inputs.project }}/index.html --aspect ${{ inputs.aspect }} | tee result/readcheck.txt
+
+      - name: Render film
+        run: |
+          node core/build-film.mjs projects/${{ inputs.project }}/index.html \
+            --aspect ${{ inputs.aspect }} --fps 30 --no-voice --skip-qa \
+            --out result/${{ inputs.project }}.mp4
+
+      - name: Review stills
+        run: |
+          f=result/${{ inputs.project }}.mp4
+          ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 "$f" | tee result/info.txt
+          i=0
+          for t in 1.5 3.0 6.0 8.2 11.5; do
+            ffmpeg -v error -ss $t -i "$f" -frames:v 1 -vf scale=270:-1 result/s_$i.png; i=$((i+1))
+          done
+          ffmpeg -v error -i result/s_0.png -i result/s_1.png -i result/s_2.png -i result/s_3.png -i result/s_4.png \
+            -filter_complex "hstack=5" result/stills.jpg
+          rm result/s_*.png
+
+      - name: Publish to door-out branch
+        if: always()
+        run: |
+          cd result
+          git init -q -b door-out
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Render ${{ inputs.project }} run ${{ github.run_id }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" door-out
